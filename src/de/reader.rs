@@ -148,15 +148,30 @@ pub struct RootReader<R: Read> {
     xml_reader: EventReader<R>,
     lookahead: VecDeque<Event>,
     overlapping_sequences: bool,
+    max_depth: usize,
 }
 
 impl<R: Read> RootReader<R> {
-    pub fn new(xml_reader: EventReader<R>, overlapping_sequences: bool) -> Self {
+    pub fn new(xml_reader: EventReader<R>, overlapping_sequences: bool, max_depth: usize) -> Self {
         Self {
             xml_reader,
             lookahead: VecDeque::new(),
             overlapping_sequences,
+            max_depth,
         }
+    }
+
+    /// Create a child buffer for the contents of a compound value (struct, newtype struct, map
+    /// or enum) at the root of the document.
+    pub fn nested(&mut self) -> Result<ChildReader<'_, R>> {
+        let mut child = self.child();
+        child.enter()?;
+        Ok(child)
+    }
+
+    /// Nesting depth at the root (none) and the most allowed.
+    pub fn depth(&self) -> (usize, usize) {
+        (0, self.max_depth)
     }
 }
 
@@ -167,6 +182,8 @@ impl<R: Read> Reader<R> for RootReader<R> {
             lookahead: &mut self.lookahead,
             overlapping_sequences: self.overlapping_sequences,
             cursor: 0,
+            depth: 0,
+            max_depth: self.max_depth,
         }
     }
 
@@ -205,9 +222,40 @@ pub struct ChildReader<'r, R: Read> {
     lookahead: &'r mut VecDeque<Event>,
     pub overlapping_sequences: bool,
     cursor: usize,
+    /// Number of compound values (structs, newtype structs, maps, sequences and enums) open
+    /// around this reader
+    depth: usize,
+    max_depth: usize,
 }
 
 impl<R: Read> ChildReader<'_, R> {
+    /// Create a child buffer for the contents of a compound value (struct, newtype struct, map,
+    /// sequence or enum), one level deeper than this one.
+    ///
+    /// Each level of nesting recurses, so the depth is bounded to keep deeply nested input from
+    /// overflowing the stack.
+    pub fn nested(&mut self) -> Result<ChildReader<'_, R>> {
+        let mut child = self.child();
+        child.enter()?;
+        Ok(child)
+    }
+
+    /// Nesting depth of this reader and the most allowed, for deserializers of text it reads.
+    pub fn depth(&self) -> (usize, usize) {
+        (self.depth, self.max_depth)
+    }
+
+    /// Count one more level of nesting for this reader, failing past the maximum depth.
+    pub fn enter(&mut self) -> Result<()> {
+        if self.depth >= self.max_depth {
+            return Err(Error::MaxDepthExceeded {
+                max_depth: self.max_depth,
+            });
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
     /// Consume the next element
     pub fn ignore(&mut self) -> Result<()> {
         self.start_element()?;
@@ -280,6 +328,8 @@ impl<R: Read> Reader<R> for ChildReader<'_, R> {
             lookahead: self.lookahead,
             overlapping_sequences: self.overlapping_sequences,
             cursor: self.cursor,
+            depth: self.depth,
+            max_depth: self.max_depth,
         }
     }
 }

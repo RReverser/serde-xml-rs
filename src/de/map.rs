@@ -81,8 +81,9 @@ impl<'de, R: Read> serde::de::MapAccess<'de> for MapAccess<'_, R> {
     where
         V: serde::de::DeserializeSeed<'de>,
     {
+        let (depth, max_depth) = self.reader.depth();
         if let Some(attr) = self.attributes.next() {
-            seed.deserialize(PlainTextDeserializer::new(&attr.value))
+            seed.deserialize(PlainTextDeserializer::new(&attr.value, depth, max_depth))
         } else {
             match self.reader.peek()? {
                 Event::StartElement(element) => {
@@ -96,9 +97,11 @@ impl<'de, R: Read> serde::de::MapAccess<'de> for MapAccess<'_, R> {
                         ))
                     }
                 }
-                Event::Text(_) => {
-                    seed.deserialize(PlainTextDeserializer::new(&self.reader.chars()?))
-                }
+                Event::Text(_) => seed.deserialize(PlainTextDeserializer::new(
+                    &self.reader.chars()?,
+                    depth,
+                    max_depth,
+                )),
                 event => Err(Error::Unexpected {
                     expected: "start of element or text",
                     but_got: event.to_string(),

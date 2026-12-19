@@ -78,7 +78,12 @@ impl<'de, R: Read> serde::de::VariantAccess<'de> for VariantAccess<'_, R> {
     {
         trace!("newtype variant");
         if self.element_name == TEXT {
-            seed.deserialize(PlainTextDeserializer::new(&self.reader.chars()?))
+            let (depth, max_depth) = self.reader.depth();
+            seed.deserialize(PlainTextDeserializer::new(
+                &self.reader.chars()?,
+                depth,
+                max_depth,
+            ))
         } else {
             seed.deserialize(ChildDeserializer::new_with_element_name(
                 self.reader,
@@ -94,7 +99,8 @@ impl<'de, R: Read> serde::de::VariantAccess<'de> for VariantAccess<'_, R> {
         trace!("tuple variant");
         self.reader.start_element()?;
         let text = self.reader.chars()?;
-        let value = visitor.visit_seq(PlainTextDeserializer::new(&text))?;
+        let (depth, max_depth) = self.reader.depth();
+        let value = visitor.visit_seq(PlainTextDeserializer::new(&text, depth, max_depth))?;
         self.reader.end_element()?;
         Ok(value)
     }

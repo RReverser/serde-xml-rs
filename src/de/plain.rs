@@ -5,11 +5,30 @@ use serde::de::{value::StrDeserializer, IntoDeserializer, Visitor};
 
 pub struct PlainTextDeserializer<'a> {
     text: &'a str,
+    depth: usize,
+    max_depth: usize,
 }
 
 impl<'a> PlainTextDeserializer<'a> {
-    pub fn new(text: &'a str) -> Self {
-        Self { text }
+    /// Deserializer for `text`, nested `depth` levels deep, allowing at most `max_depth`.
+    pub fn new(text: &'a str, depth: usize, max_depth: usize) -> Self {
+        Self {
+            text,
+            depth,
+            max_depth,
+        }
+    }
+
+    /// Count one more level of nesting. Text has no nesting of its own, but a recursive type can
+    /// keep reading the same text, so newtype structs, sequences, tuples and enums count.
+    fn enter(mut self) -> Result<Self> {
+        if self.depth >= self.max_depth {
+            return Err(Error::MaxDepthExceeded {
+                max_depth: self.max_depth,
+            });
+        }
+        self.depth += 1;
+        Ok(self)
     }
 }
 
@@ -110,21 +129,21 @@ impl<'de> serde::de::Deserializer<'de> for PlainTextDeserializer<'_> {
     where
         V: Visitor<'de>,
     {
-        visitor.visit_newtype_struct(self)
+        visitor.visit_newtype_struct(self.enter()?)
     }
 
     fn deserialize_seq<V>(self, visitor: V) -> Result<V::Value>
     where
         V: Visitor<'de>,
     {
-        visitor.visit_seq(self)
+        visitor.visit_seq(self.enter()?)
     }
 
     fn deserialize_tuple<V>(self, _len: usize, visitor: V) -> Result<V::Value>
     where
         V: Visitor<'de>,
     {
-        visitor.visit_seq(self)
+        visitor.visit_seq(self.enter()?)
     }
 
     fn deserialize_tuple_struct<V>(
@@ -136,7 +155,7 @@ impl<'de> serde::de::Deserializer<'de> for PlainTextDeserializer<'_> {
     where
         V: Visitor<'de>,
     {
-        visitor.visit_seq(self)
+        visitor.visit_seq(self.enter()?)
     }
 
     fn deserialize_map<V>(self, _visitor: V) -> Result<V::Value>
@@ -167,7 +186,7 @@ impl<'de> serde::de::Deserializer<'de> for PlainTextDeserializer<'_> {
     where
         V: Visitor<'de>,
     {
-        visitor.visit_enum(self)
+        visitor.visit_enum(self.enter()?)
     }
 
     fn deserialize_identifier<V>(self, _visitor: V) -> Result<V::Value>
@@ -241,10 +260,18 @@ impl<'de> serde::de::SeqAccess<'de> for PlainTextDeserializer<'_> {
             Ok(None)
         } else if let Some((next_element, remaining_elements)) = self.text.split_once(' ') {
             self.text = remaining_elements;
-            let value = seed.deserialize(PlainTextDeserializer::new(next_element))?;
+            let value = seed.deserialize(PlainTextDeserializer::new(
+                next_element,
+                self.depth,
+                self.max_depth,
+            ))?;
             Ok(Some(value))
         } else {
-            let value = seed.deserialize(PlainTextDeserializer::new(self.text))?;
+            let value = seed.deserialize(PlainTextDeserializer::new(
+                self.text,
+                self.depth,
+                self.max_depth,
+            ))?;
             self.text = "";
             Ok(Some(value))
         }
