@@ -180,12 +180,12 @@ impl<'de, R: Read> serde::Deserializer<'de> for ChildDeserializer<'_, R> {
         self.deserialize_unit(visitor)
     }
 
-    fn deserialize_newtype_struct<V>(self, name: &'static str, visitor: V) -> Result<V::Value>
+    fn deserialize_newtype_struct<V>(mut self, name: &'static str, visitor: V) -> Result<V::Value>
     where
         V: Visitor<'de>,
     {
         trace!("newtype struct '{name}'");
-
+        self.reader.enter()?;
         visitor.visit_newtype_struct(self)
     }
 
@@ -194,7 +194,7 @@ impl<'de, R: Read> serde::Deserializer<'de> for ChildDeserializer<'_, R> {
         V: Visitor<'de>,
     {
         trace!("sequence");
-        visitor.visit_seq(SeqAccess::new(self.reader.child(), self.element_name))
+        visitor.visit_seq(SeqAccess::new(self.reader.nested()?, self.element_name))
     }
 
     fn deserialize_tuple<V>(mut self, _len: usize, visitor: V) -> Result<V::Value>
@@ -204,7 +204,8 @@ impl<'de, R: Read> serde::Deserializer<'de> for ChildDeserializer<'_, R> {
         trace!("tuple");
         self.maybe_start_element()?;
         let text = self.reader.chars()?;
-        let value = visitor.visit_seq(PlainTextDeserializer::new(&text))?;
+        let (depth, max_depth) = self.reader.depth();
+        let value = visitor.visit_seq(PlainTextDeserializer::new(&text, depth, max_depth))?;
         self.maybe_end_element()?;
         Ok(value)
     }
@@ -228,7 +229,7 @@ impl<'de, R: Read> serde::Deserializer<'de> for ChildDeserializer<'_, R> {
     {
         trace!("map");
         self.maybe_start_element()?;
-        let value = visitor.visit_map(MapAccess::new_map(self.reader.child()))?;
+        let value = visitor.visit_map(MapAccess::new_map(self.reader.nested()?))?;
         self.maybe_end_element()?;
         Ok(value)
     }
@@ -245,7 +246,7 @@ impl<'de, R: Read> serde::Deserializer<'de> for ChildDeserializer<'_, R> {
         trace!("struct '{name}'");
         let element = self.reader.start_element()?;
         let value = visitor.visit_map(MapAccess::new_struct(
-            self.reader.child(),
+            self.reader.nested()?,
             element.attributes,
             fields,
         ))?;
@@ -264,7 +265,7 @@ impl<'de, R: Read> serde::Deserializer<'de> for ChildDeserializer<'_, R> {
     {
         trace!("enum '{name}'");
         self.maybe_start_element()?;
-        let value = visitor.visit_enum(EnumAccess::new(self.reader.child()))?;
+        let value = visitor.visit_enum(EnumAccess::new(self.reader.nested()?))?;
         self.maybe_end_element()?;
         Ok(value)
     }

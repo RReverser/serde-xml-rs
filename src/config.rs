@@ -11,12 +11,16 @@ use xml::{
 pub const TEXT: &str = "#text";
 pub const CONTENT: &str = "#content";
 
+/// Default for [`SerdeXml::max_depth`].
+pub const DEFAULT_MAX_DEPTH: usize = 128;
+
 #[derive(Clone, Debug)]
 pub struct SerdeXml {
     pub(crate) emitter: EmitterConfig,
     pub(crate) parser: ParserConfig,
     pub(crate) namespaces: Namespaces,
     pub(crate) overlapping_sequences: bool,
+    pub(crate) max_depth: usize,
 }
 
 impl Default for SerdeXml {
@@ -31,6 +35,7 @@ impl Default for SerdeXml {
                 .coalesce_characters(true),
             namespaces: Default::default(),
             overlapping_sequences: false,
+            max_depth: DEFAULT_MAX_DEPTH,
         }
     }
 }
@@ -88,6 +93,31 @@ impl SerdeXml {
     /// ```
     pub fn overlapping_sequences(mut self, b: bool) -> Self {
         self.overlapping_sequences = b;
+        self
+    }
+
+    /// Sets how deeply structs (including newtype structs), maps, sequences and enums may be
+    /// nested when deserializing. Unit structs don't count, nor does a tuple or tuple struct
+    /// read from an element of its own (`<pair>1 2</pair>`). Within text (attribute values
+    /// and element text), each newtype struct, sequence, tuple, tuple struct and enum counts,
+    /// since a recursive type can keep reading the same text.
+    /// Deeper input returns [`Error::MaxDepthExceeded`](crate::Error::MaxDepthExceeded) instead
+    /// of overflowing the stack. Defaults to 128.
+    ///
+    /// ```rust
+    /// # use serde::Deserialize;
+    /// #[derive(Debug, Deserialize)]
+    /// struct Node {
+    ///     node: Option<Box<Node>>,
+    /// }
+    /// # fn main() {
+    /// let s = "<node><node><node></node></node></node>";
+    /// assert!(serde_xml_rs::SerdeXml::new().max_depth(3).from_str::<Node>(s).is_ok());
+    /// assert!(serde_xml_rs::SerdeXml::new().max_depth(2).from_str::<Node>(s).is_err());
+    /// # }
+    /// ```
+    pub fn max_depth(mut self, max_depth: usize) -> Self {
+        self.max_depth = max_depth;
         self
     }
 

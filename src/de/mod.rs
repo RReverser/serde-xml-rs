@@ -13,7 +13,7 @@ use self::{
     var::EnumAccess,
 };
 use crate::{
-    config::SerdeXml,
+    config::{SerdeXml, DEFAULT_MAX_DEPTH},
     error::{Error, Result},
 };
 use log::trace;
@@ -69,7 +69,7 @@ pub struct Deserializer<R: Read> {
 impl<R: Read> Deserializer<R> {
     pub fn new(reader: EventReader<R>) -> Self {
         Self {
-            reader: RootReader::new(reader, false),
+            reader: RootReader::new(reader, false, DEFAULT_MAX_DEPTH),
         }
     }
 
@@ -82,6 +82,7 @@ impl<R: Read> Deserializer<R> {
             reader: RootReader::new(
                 config.parser.create_reader(source),
                 config.overlapping_sequences,
+                config.max_depth,
             ),
         }
     }
@@ -197,7 +198,7 @@ impl<'de, R: Read> serde::Deserializer<'de> for &mut Deserializer<R> {
     {
         trace!("Root newtype struct '{name}'");
         self.reader.start_element()?;
-        let value = visitor.visit_newtype_struct(ChildDeserializer::new(self.reader.child()))?;
+        let value = visitor.visit_newtype_struct(ChildDeserializer::new(self.reader.nested()?))?;
         self.reader.end_element()?;
         Ok(value)
     }
@@ -216,7 +217,8 @@ impl<'de, R: Read> serde::Deserializer<'de> for &mut Deserializer<R> {
         trace!("Root tuple");
         self.reader.start_element()?;
         let text = self.reader.chars()?;
-        let value = visitor.visit_seq(PlainTextDeserializer::new(&text))?;
+        let (depth, max_depth) = self.reader.depth();
+        let value = visitor.visit_seq(PlainTextDeserializer::new(&text, depth, max_depth))?;
         self.reader.end_element()?;
         Ok(value)
     }
@@ -240,7 +242,7 @@ impl<'de, R: Read> serde::Deserializer<'de> for &mut Deserializer<R> {
     {
         trace!("Root map");
         self.reader.start_element()?;
-        let value = visitor.visit_map(MapAccess::new_map(self.reader.child()))?;
+        let value = visitor.visit_map(MapAccess::new_map(self.reader.nested()?))?;
         self.reader.end_element()?;
         Ok(value)
     }
@@ -257,7 +259,7 @@ impl<'de, R: Read> serde::Deserializer<'de> for &mut Deserializer<R> {
         trace!("Root struct '{name}'");
         let element = self.reader.start_element()?;
         let value = visitor.visit_map(MapAccess::new_struct(
-            self.reader.child(),
+            self.reader.nested()?,
             element.attributes,
             fields,
         ))?;
@@ -276,7 +278,7 @@ impl<'de, R: Read> serde::Deserializer<'de> for &mut Deserializer<R> {
     {
         trace!("Root enum '{name}'");
         self.reader.start_element()?;
-        let value = visitor.visit_enum(EnumAccess::new(self.reader.child()))?;
+        let value = visitor.visit_enum(EnumAccess::new(self.reader.nested()?))?;
         self.reader.end_element()?;
         Ok(value)
     }

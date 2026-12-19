@@ -18,6 +18,8 @@ pub enum Error {
     },
     #[error("Custom: {0}")]
     Custom(String),
+    #[error("Nesting is deeper than the maximum depth of {max_depth}")]
+    MaxDepthExceeded { max_depth: usize },
     #[error("Reader: {0}")]
     Reader(#[from] xml::reader::Error),
     #[error("Writer: {0}")]
